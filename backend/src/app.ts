@@ -3,6 +3,7 @@ import multipart from '@fastify/multipart';
 import { MULTIPART_FILE_LIMIT } from './files/multipart.js';
 import type { Deps } from './ports.js';
 import { AppError, flowForRoute } from './errors.js';
+import { registerProductRoutes } from './products/routes.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -94,6 +95,7 @@ export function buildApp(deps: Deps): FastifyInstance {
   });
 
   app.get('/health', async () => ({ status: 'ok' }));
+  registerProductRoutes(app, deps);
 
   return app;
 }
