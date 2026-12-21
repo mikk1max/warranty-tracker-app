@@ -1,4 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import multipart from '@fastify/multipart';
+import { MULTIPART_FILE_LIMIT } from './files/multipart.js';
 import type { Deps } from './ports.js';
 import { AppError, flowForRoute } from './errors.js';
 
@@ -10,12 +12,13 @@ declare module 'fastify' {
 
 const isPublic = (url: string): boolean => {
   const path = url.split('?')[0];
-  return path === '/health';
+  return path === '/health' || path.startsWith('/files/');
 };
 
 export function buildApp(deps: Deps): FastifyInstance {
   const app = Fastify({ logger: false });
   app.decorateRequest('userId', 0);
+  app.register(multipart, { limits: { fileSize: MULTIPART_FILE_LIMIT } });
 
   app.addHook('onRequest', async (req, reply) => {
     if (isPublic(req.url)) return;
@@ -63,7 +66,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     } else {
       appErr = new AppError('INTERNAL_ERROR', 500, 'Internal server error');
     }
-    if (appErr.code !== 'UNAUTHENTICATED') {
+    if (appErr.code !== 'UNAUTHENTICATED' && !(appErr.code === 'FORBIDDEN' && req.url.startsWith('/files/'))) {
       const params = (req.params ?? {}) as Record<string, unknown>;
       const context = { ...params, request_id: req.id, method: req.method, url: req.url };
       const original = err instanceof Error && !(err instanceof AppError) ? err.message : undefined;
