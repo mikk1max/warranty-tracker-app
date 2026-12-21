@@ -30,10 +30,10 @@ function wrap(q: Queryable, nested: boolean, run?: <T>(fn: (tx: Db) => Promise<T
   return db;
 }
 
-export type PgliteDb = Db & { close(): Promise<void> };
+export type PgliteDb = Db & { close(): Promise<void>; dump(): Promise<File | Blob> };
 
-export async function createPgliteDb(dataDir?: string): Promise<PgliteDb> {
-  const pg = new PGlite(dataDir, { parsers });
+export async function createPgliteDb(dataDir?: string, loadDataDir?: File | Blob): Promise<PgliteDb> {
+  const pg = new PGlite({ dataDir, parsers, loadDataDir });
   await pg.waitReady;
   await pg.exec(`SET TIME ZONE 'UTC'`);
   const db = wrap(pg, false, (fn) =>
@@ -42,5 +42,5 @@ export async function createPgliteDb(dataDir?: string): Promise<PgliteDb> {
       return fn(wrap(t, true));
     }),
   );
-  return Object.assign(db, { close: () => pg.close() });
+  return Object.assign(db, { close: () => pg.close(), dump: () => pg.dumpDataDir() });
 }
