@@ -7,7 +7,7 @@ import { AuthProvider } from '../auth/AuthProvider';
 import { DevAuthAdapter } from '../auth/DevAuthAdapter';
 import { OcrDraftProvider } from '../ocr/OcrDraftProvider';
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
+import { createSupabase } from '../supabase';
 
 export default function RootLayout() {
   const auth = useMemo(() => new DevAuthAdapter(), []);
@@ -15,8 +15,7 @@ export default function RootLayout() {
   const api = useMemo(
     () =>
       createApiClient({
-        baseUrl: API_URL,
-        getToken: () => auth.getToken(),
+        supabase: createSupabase(),
         onUnauthenticated: () => {
           void auth.signOut().then(() => router.replace('/sign-in'));
         },

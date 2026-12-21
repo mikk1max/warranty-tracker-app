@@ -28,6 +28,19 @@ jest.mock('expo-image-picker', () => ({
   MediaTypeOptions: { Images: 'Images' },
 }));
 
+jest.mock('expo-image-manipulator', () => {
+  const out = { uri: 'file:///cache/manipulated.jpg', width: 1600, height: 1200 };
+  const image = { width: 1600, height: 1200, saveAsync: jest.fn(async () => out) };
+  const context: any = {};
+  for (const m of ['resize', 'rotate', 'crop', 'flip', 'reset']) context[m] = jest.fn(() => context);
+  context.renderAsync = jest.fn(async () => image);
+  return {
+    SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+    manipulateAsync: jest.fn(async () => out),
+    ImageManipulator: { manipulate: jest.fn(() => context) },
+  };
+});
+
 jest.mock('expo-constants', () => ({
   __esModule: true,
   default: { expoConfig: { extra: { eas: { projectId: 'test-project-id' } } }, easConfig: { projectId: 'test-project-id' } },
