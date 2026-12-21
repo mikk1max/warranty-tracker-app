@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -42,6 +43,8 @@ export async function createServer(
     secret = randomBytes(32).toString('hex');
     console.warn('FILE_URL_SECRET not set: using a random secret, signed URLs reset on restart');
   }
+
+  mkdirSync(dataDir, { recursive: true });
 
   const db = env.DATABASE_URL
     ? createPgDb(env.DATABASE_URL)
