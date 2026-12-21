@@ -8,7 +8,31 @@ import { addDays, addMonthsClamped, isRealDate } from '../warranty/dates.js';
 
 const MAX_TEXT = 255;
 
+const PRODUCT_COLUMNS = 'product_id, brand, model, serial_number, store_name, purchase_date, created_at';
+
 export function registerProductRoutes(app: FastifyInstance, deps: Deps): void {
+  app.get('/products', async (req) => {
+    const { rows } = await deps.db.query(
+      'SELECT product_id, brand, model, purchase_date FROM products WHERE user_id = $1 ORDER BY product_id',
+      [req.userId],
+    );
+    return rows;
+  });
+
+  app.get('/products/:id', async (req) => {
+    const raw = (req.params as { id: string }).id;
+    const id = /^\d{1,10}$/.test(raw) ? Number(raw) : 0;
+    if (id < 1 || id > 2147483647) throw new AppError('PRODUCT_NOT_FOUND', 404, 'Product not found');
+    const { rows } = await deps.db.query<{ receipt_image_url: string }>(
+      `SELECT ${PRODUCT_COLUMNS}, receipt_image_url FROM products WHERE product_id = $1 AND user_id = $2`,
+      [id, req.userId],
+    );
+    if (rows.length === 0) throw new AppError('PRODUCT_NOT_FOUND', 404, 'Product not found');
+    const { receipt_image_url, ...product } = rows[0];
+    const receipt_url = await deps.storage.signedUrl(receipt_image_url, 900);
+    return { ...product, receipt_url };
+  });
+
   app.post('/products', async (req, reply) => {
     const { fields: raw, files } = await readMultipart(req);
     const fields: Record<string, string> = {};
