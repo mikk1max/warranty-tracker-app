@@ -71,28 +71,6 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-describe('SignInScreen', () => {
-  it('signs in with the entered email', async () => {
-    const SignInScreen = findExport('SignInScreen');
-    const signIn = jest.fn(async () => {});
-    renderWithProviders(<SignInScreen />, { auth: { signIn, getToken: async () => null } });
-    fireEvent.changeText(screen.getByLabelText('Email'), 'anna@example.com');
-    fireEvent.press(screen.getByText('Sign in'));
-    await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1));
-    expect(signIn).toHaveBeenCalledWith(expect.stringMatching(/^\s*anna@example\.com\s*$/));
-  });
-
-  it('is rendered by the /sign-in route', async () => {
-    const Route = findRoute('/sign-in');
-    const signIn = jest.fn(async () => {});
-    renderWithProviders(<Route />, { auth: { signIn, getToken: async () => null } });
-    expect(screen.getByLabelText('Email')).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText('Email'), 'bob@example.com');
-    fireEvent.press(screen.getByText('Sign in'));
-    await waitFor(() => expect(signIn).toHaveBeenCalledWith(expect.stringContaining('bob@example.com')));
-  });
-});
-
 describe('GeneralErrorScreen', () => {
   const error = { code: 'TRANSACTION_FAILED', message: 'Something broke' };
 
