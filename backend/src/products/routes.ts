@@ -118,6 +118,45 @@ export function registerProductRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
+  app.delete('/products/:id', async (req, reply) => {
+    const id = parseProductId((req.params as { id: string }).id);
+    let receiptUrl: string;
+    try {
+      receiptUrl = await deps.db.transaction(async (tx) => {
+        const { rows } = await tx.query<{ receipt_image_url: string }>(
+          'SELECT receipt_image_url FROM products WHERE product_id = $1 AND user_id = $2 FOR UPDATE',
+          [id, req.userId],
+        );
+        if (rows.length === 0) throw new AppError('PRODUCT_NOT_FOUND', 404, 'Product not found');
+        await tx.query('DELETE FROM products WHERE product_id = $1 AND user_id = $2', [id, req.userId]);
+        return rows[0].receipt_image_url;
+      });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError('TRANSACTION_FAILED', 500, 'Could not delete the product');
+    }
+
+    try {
+      await deps.storage.delete(receiptUrl);
+    } catch (err) {
+      try {
+        await deps.db.query(
+          'INSERT INTO error_logs (user_id, flow, error_code, message, context) VALUES ($1, $2, $3, $4, $5)',
+          [
+            req.userId,
+            'FLOW_8',
+            'RECEIPT_DELETE_FAILED',
+            `Receipt file deletion failed: ${err instanceof Error ? err.message : String(err)}`,
+            JSON.stringify({ product_id: id, request_id: req.id, receipt_image_url: receiptUrl }),
+          ],
+        );
+      } catch {
+        // logging must never mask the response
+      }
+    }
+    return reply.code(204).send();
+  });
+
   app.patch('/products/:id', async (req) => {
     const id = parseProductId((req.params as { id: string }).id);
     const body = req.body;
