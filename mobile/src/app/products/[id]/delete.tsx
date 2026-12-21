@@ -1,6 +1,8 @@
 import React from 'react';
-import { NotImplementedScreen } from '../../../screens/NotImplementedScreen';
+import { useLocalSearchParams } from 'expo-router';
+import { DeleteConfirmationScreen } from '../../../screens/DeleteConfirmationScreen';
 
 export default function DeleteProductRoute() {
-  return <NotImplementedScreen title="Delete Product" />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <DeleteConfirmationScreen productId={Number(id)} />;
 }

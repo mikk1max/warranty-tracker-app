@@ -1,6 +1,6 @@
 import React from 'react';
-import { NotImplementedScreen } from '../../screens/NotImplementedScreen';
+import { ProductFormScreen } from '../../screens/ProductFormScreen';
 
 export default function AddProductRoute() {
-  return <NotImplementedScreen title="Add Product" />;
+  return <ProductFormScreen mode="add" />;
 }

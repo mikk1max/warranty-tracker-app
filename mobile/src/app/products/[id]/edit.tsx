@@ -1,6 +1,8 @@
 import React from 'react';
-import { NotImplementedScreen } from '../../../screens/NotImplementedScreen';
+import { useLocalSearchParams } from 'expo-router';
+import { ProductFormScreen } from '../../../screens/ProductFormScreen';
 
 export default function EditProductRoute() {
-  return <NotImplementedScreen title="Edit Product" />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <ProductFormScreen mode="edit" productId={Number(id)} />;
 }
