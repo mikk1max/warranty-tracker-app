@@ -1,6 +1,8 @@
 import React from 'react';
-import { NotImplementedScreen } from '../../../screens/NotImplementedScreen';
+import { useLocalSearchParams } from 'expo-router';
+import { ProductDetailsScreen } from '../../../screens/ProductDetailsScreen';
 
 export default function ProductDetailsRoute() {
-  return <NotImplementedScreen title="Product details" />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <ProductDetailsScreen productId={id} />;
 }

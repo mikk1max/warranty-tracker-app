@@ -1,0 +1,74 @@
+import React from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { useApi } from '../api/ApiProvider';
+import { ApiError } from '../api/types';
+import { GeneralErrorScreen } from './GeneralErrorScreen';
+import { theme } from '../theme';
+
+function Field({ label, value }: { label: string; value: string | null }) {
+  if (!value) return null;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.value}>{value}</Text>
+    </View>
+  );
+}
+
+export function ProductDetailsScreen({ productId }: { productId: number | string }) {
+  const api = useApi();
+  const query = useQuery({ queryKey: ['product', String(productId)], queryFn: () => api.getProduct(Number(productId)) });
+
+  if (query.isError) {
+    const e = query.error;
+    const error = e instanceof ApiError ? e : { code: 'UNKNOWN_ERROR', message: e instanceof Error ? e.message : 'Unexpected error' };
+    return <GeneralErrorScreen error={error} onRetry={() => void query.refetch()} />;
+  }
+  if (query.isPending) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ActivityIndicator style={styles.loader} />
+      </SafeAreaView>
+    );
+  }
+
+  const p = query.data;
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.title}>{p.brand}</Text>
+        <Field label="Model" value={p.model} />
+        <Field label="Serial number" value={p.serial_number} />
+        <Field label="Store" value={p.store_name} />
+        <Field label="Purchase date" value={p.purchase_date} />
+        {p.receipt_url ? (
+          <Image testID="receipt-preview" source={{ uri: p.receipt_url }} style={styles.receipt} resizeMode="contain" />
+        ) : null}
+        <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.push(`/products/${p.product_id}/edit`)}>
+          <Text style={styles.primaryText}>Edit Product</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={styles.danger} onPress={() => router.push(`/products/${p.product_id}/delete`)}>
+          <Text style={styles.dangerText}>Delete Product</Text>
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.background },
+  loader: { flex: 1 },
+  content: { padding: theme.spacing.md, gap: theme.spacing.md },
+  title: { fontSize: 24, fontWeight: '700', color: theme.colors.text },
+  field: { gap: theme.spacing.xs },
+  label: { fontSize: 12, color: theme.colors.muted },
+  value: { fontSize: 16, color: theme.colors.text },
+  receipt: { width: '100%', height: 240, backgroundColor: theme.colors.surface },
+  primary: { backgroundColor: theme.colors.primary, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
+  primaryText: { color: theme.colors.primaryText, fontSize: 16, fontWeight: '600' },
+  danger: { borderWidth: 1, borderColor: theme.colors.danger, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
+  dangerText: { color: theme.colors.danger, fontSize: 16, fontWeight: '600' },
+});
