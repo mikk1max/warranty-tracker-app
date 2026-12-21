@@ -10,15 +10,10 @@ import type {
   Storage,
 } from '../ports.js';
 import { buildApp } from '../app.js';
+import { DevAuth } from '../auth/dev.js';
 import { createTestDb, FakeClock, FakeSleep } from './index.js';
 
-export class DevAuth implements AuthVerifier {
-  async verify(token: string): Promise<{ authId: string; email: string }> {
-    const m = /^dev:(.+)$/.exec(token);
-    if (!m) throw new Error('invalid dev token');
-    return { authId: token, email: m[1] };
-  }
-}
+export { DevAuth };
 
 type StorageMethod = 'put' | 'get' | 'delete' | 'signedUrl' | 'list';
 
