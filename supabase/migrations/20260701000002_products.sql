@@ -60,3 +60,123 @@ CREATE POLICY receipts_insert_own ON storage.objects FOR INSERT TO authenticated
 DROP POLICY IF EXISTS receipts_delete_own ON storage.objects;
 CREATE POLICY receipts_delete_own ON storage.objects FOR DELETE TO authenticated
   USING (bucket_id = 'receipts' AND (storage.foldername(name))[1] = auth.uid()::text);
+
+CREATE OR REPLACE FUNCTION public.register_product(p jsonb, p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_fields jsonb := '[]'::jsonb;
+  v_brand text;
+  v_model text;
+  v_serial text;
+  v_store text;
+  v_date_text text;
+  v_date date;
+  v_today date;
+  v_path text;
+  v_has_path boolean := false;
+  v_has_draft boolean;
+  v_product_id bigint;
+  v_err text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
+  END IF;
+
+  BEGIN
+    IF p IS NULL OR jsonb_typeof(p) <> 'object' THEN
+      p := '{}'::jsonb;
+    END IF;
+    v_today := (p_now AT TIME ZONE 'UTC')::date;
+
+    -- brand, model (required)
+    IF jsonb_typeof(p -> 'brand') = 'string' THEN
+      v_brand := regexp_replace(p ->> 'brand', '^\s+|\s+$', '', 'g');
+    END IF;
+    IF v_brand IS NULL OR v_brand = '' OR char_length(v_brand) > 255 THEN
+      v_fields := v_fields || jsonb_build_object('field', 'brand', 'message', 'Brand is required (max 255 characters)');
+    END IF;
+    IF jsonb_typeof(p -> 'model') = 'string' THEN
+      v_model := regexp_replace(p ->> 'model', '^\s+|\s+$', '', 'g');
+    END IF;
+    IF v_model IS NULL OR v_model = '' OR char_length(v_model) > 255 THEN
+      v_fields := v_fields || jsonb_build_object('field', 'model', 'message', 'Model is required (max 255 characters)');
+    END IF;
+
+    -- optional text fields
+    IF jsonb_typeof(p -> 'serial_number') = 'string' THEN
+      v_serial := nullif(regexp_replace(p ->> 'serial_number', '^\s+|\s+$', '', 'g'), '');
+    ELSIF jsonb_typeof(p -> 'serial_number') NOT IN ('null') AND p ? 'serial_number' THEN
+      v_fields := v_fields || jsonb_build_object('field', 'serial_number', 'message', 'Serial number must be text');
+    END IF;
+    IF char_length(v_serial) > 255 THEN
+      v_fields := v_fields || jsonb_build_object('field', 'serial_number', 'message', 'Serial number is too long (max 255 characters)');
+    END IF;
+    IF jsonb_typeof(p -> 'store_name') = 'string' THEN
+      v_store := nullif(regexp_replace(p ->> 'store_name', '^\s+|\s+$', '', 'g'), '');
+    ELSIF jsonb_typeof(p -> 'store_name') NOT IN ('null') AND p ? 'store_name' THEN
+      v_fields := v_fields || jsonb_build_object('field', 'store_name', 'message', 'Store name must be text');
+    END IF;
+    IF char_length(v_store) > 255 THEN
+      v_fields := v_fields || jsonb_build_object('field', 'store_name', 'message', 'Store name is too long (max 255 characters)');
+    END IF;
+
+    -- purchase_date
+    IF jsonb_typeof(p -> 'purchase_date') = 'string' THEN
+      v_date_text := p ->> 'purchase_date';
+      IF v_date_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN
+        BEGIN
+          v_date := v_date_text::date;
+          IF to_char(v_date, 'YYYY-MM-DD') <> v_date_text THEN
+            v_date := NULL;
+          END IF;
+        EXCEPTION WHEN OTHERS THEN
+          v_date := NULL;
+        END;
+      END IF;
+    END IF;
+    IF v_date IS NULL THEN
+      v_fields := v_fields || jsonb_build_object('field', 'purchase_date', 'message', 'Purchase date must be a valid date (YYYY-MM-DD)');
+    ELSIF v_date > v_today + 1 OR v_date < (v_today - interval '240 months')::date THEN
+      v_fields := v_fields || jsonb_build_object('field', 'purchase_date', 'message', 'Purchase date is out of the allowed range');
+    END IF;
+
+    -- receipt: exactly one of receipt_path / draft_id
+    IF jsonb_typeof(p -> 'receipt_path') = 'string' THEN
+      v_path := p ->> 'receipt_path';
+      v_has_path := v_path <> '';
+    ELSIF p ? 'receipt_path' AND jsonb_typeof(p -> 'receipt_path') <> 'null' THEN
+      v_has_path := true;
+    END IF;
+    v_has_draft := p ? 'draft_id' AND jsonb_typeof(p -> 'draft_id') <> 'null';
+    IF v_has_path = v_has_draft THEN
+      v_fields := v_fields || jsonb_build_object('field', 'receipt', 'message', 'Provide exactly one of receipt_path or draft_id');
+    ELSIF v_has_path AND (v_path IS NULL OR left(v_path, char_length(v_uid::text) + 1) <> v_uid::text || '/') THEN
+      v_fields := v_fields || jsonb_build_object('field', 'receipt', 'message', 'Receipt path is invalid');
+    ELSIF v_has_draft THEN
+      v_fields := v_fields || jsonb_build_object('field', 'receipt', 'message', 'Drafts are not supported yet');
+    END IF;
+
+    IF jsonb_array_length(v_fields) > 0 THEN
+      PERFORM public.log_error('FLOW_1', 'VALIDATION_ERROR', 'register_product validation failed',
+        jsonb_build_object('fields', v_fields));
+      RETURN jsonb_build_object('ok', false, 'code', 'VALIDATION_ERROR', 'fields', v_fields);
+    END IF;
+
+    INSERT INTO public.products (user_id, brand, model, serial_number, store_name, purchase_date, receipt_path)
+    VALUES (v_uid, v_brand, v_model, v_serial, v_store, v_date, v_path)
+    RETURNING product_id INTO v_product_id;
+
+    RETURN jsonb_build_object('ok', true, 'product_id', v_product_id);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_1', 'TRANSACTION_FAILED', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'TRANSACTION_FAILED');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) TO anon, authenticated;
