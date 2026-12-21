@@ -33,7 +33,8 @@ export function renderWithProviders(
   Object.assign(api, options.api);
   const auth: AuthAdapter = {
     signIn: async () => {},
-    getToken: async () => null,
+    signUp: async () => {},
+    getSession: async () => ({ userId: 'test-user' }),
     signOut: async () => {},
     ...options.auth,
   };

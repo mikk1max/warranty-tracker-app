@@ -1,8 +1,9 @@
 import React, { createContext, useContext } from 'react';
 
 export interface AuthAdapter {
-  signIn(email?: string): Promise<void>;
-  getToken(): Promise<string | null>;
+  signIn(email: string, password: string): Promise<void>;
+  signUp(email: string, password: string): Promise<void>;
+  getSession(): Promise<{ userId: string } | null>;
   signOut(): Promise<void>;
 }
 
