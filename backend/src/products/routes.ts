@@ -4,9 +4,18 @@ import { AppError, type FieldError } from '../errors.js';
 import { readMultipart } from '../files/multipart.js';
 import { validateImage } from '../files/image.js';
 import type { Deps } from '../ports.js';
+import { lockProduct } from '../db/locks.js';
 import { addDays, addMonthsClamped, isRealDate } from '../warranty/dates.js';
 
 const MAX_TEXT = 255;
+
+const parseProductId = (raw: string): number => {
+  const id = /^\d{1,10}$/.test(raw) ? Number(raw) : 0;
+  if (id < 1 || id > 2147483647) throw new AppError('PRODUCT_NOT_FOUND', 404, 'Product not found');
+  return id;
+};
+
+const PATCHABLE = ['brand', 'model', 'serial_number', 'store_name', 'purchase_date'];
 
 const PRODUCT_COLUMNS = 'product_id, brand, model, serial_number, store_name, purchase_date, created_at';
 
@@ -20,9 +29,7 @@ export function registerProductRoutes(app: FastifyInstance, deps: Deps): void {
   });
 
   app.get('/products/:id', async (req) => {
-    const raw = (req.params as { id: string }).id;
-    const id = /^\d{1,10}$/.test(raw) ? Number(raw) : 0;
-    if (id < 1 || id > 2147483647) throw new AppError('PRODUCT_NOT_FOUND', 404, 'Product not found');
+    const id = parseProductId((req.params as { id: string }).id);
     const { rows } = await deps.db.query<{ receipt_image_url: string }>(
       `SELECT ${PRODUCT_COLUMNS}, receipt_image_url FROM products WHERE product_id = $1 AND user_id = $2`,
       [id, req.userId],
@@ -109,5 +116,84 @@ export function registerProductRoutes(app: FastifyInstance, deps: Deps): void {
       }
       throw new AppError('TRANSACTION_FAILED', 500, 'Could not save the product');
     }
+  });
+
+  app.patch('/products/:id', async (req) => {
+    const id = parseProductId((req.params as { id: string }).id);
+    const body = req.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new AppError('VALIDATION_ERROR', 400, 'Invalid request body', [
+        { field: 'body', message: 'Body must be a JSON object' },
+      ]);
+    }
+    const input = body as Record<string, unknown>;
+    const errors: FieldError[] = [];
+    const updates: Record<string, string | null> = {};
+
+    for (const key of Object.keys(input)) {
+      if (!PATCHABLE.includes(key)) errors.push({ field: key, message: `${key} cannot be edited` });
+    }
+
+    for (const name of ['brand', 'model', 'serial_number', 'store_name']) {
+      if (!(name in input)) continue;
+      const optionalField = name === 'serial_number' || name === 'store_name';
+      const v = input[name];
+      if (v === null && optionalField) {
+        updates[name] = null;
+      } else if (typeof v !== 'string') {
+        errors.push({ field: name, message: `${name} must be a string` });
+      } else {
+        const t = v.trim();
+        if (t.length > MAX_TEXT) errors.push({ field: name, message: `${name} must be at most ${MAX_TEXT} characters` });
+        else if (!t && !optionalField) errors.push({ field: name, message: `${name} is required` });
+        else updates[name] = t || null;
+      }
+    }
+
+    if ('purchase_date' in input) {
+      const v = input.purchase_date;
+      const today = deps.clock.today();
+      if (
+        typeof v !== 'string' ||
+        !isRealDate(v) ||
+        v < addMonthsClamped(today, -240) ||
+        v > addDays(today, 1)
+      ) {
+        errors.push({ field: 'purchase_date', message: 'purchase_date must be a valid date within the allowed range' });
+      } else {
+        updates.purchase_date = v;
+      }
+    }
+
+    if (errors.length > 0) throw new AppError('VALIDATION_ERROR', 400, 'Validation failed', errors);
+
+    type Row = Record<string, unknown> & { receipt_image_url: string };
+    let product: Row;
+    try {
+      product = await deps.db.transaction(async (tx) => {
+        await lockProduct(tx, req.userId, id);
+        const keys = Object.keys(updates);
+        if (keys.length > 0) {
+          const sets = keys.map((k, i) => `${k} = $${i + 3}`).join(', ');
+          await tx.query(`UPDATE products SET ${sets} WHERE product_id = $1 AND user_id = $2`, [
+            id,
+            req.userId,
+            ...keys.map((k) => updates[k]),
+          ]);
+        }
+        const { rows } = await tx.query<Row>(
+          `SELECT ${PRODUCT_COLUMNS}, receipt_image_url FROM products WHERE product_id = $1 AND user_id = $2`,
+          [id, req.userId],
+        );
+        return rows[0];
+      });
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw new AppError('TRANSACTION_FAILED', 500, 'Could not update the product');
+    }
+
+    const { receipt_image_url, ...rest } = product;
+    const receipt_url = await deps.storage.signedUrl(receipt_image_url, 900);
+    return { product: { ...rest, receipt_url }, warranties: [] };
   });
 }
