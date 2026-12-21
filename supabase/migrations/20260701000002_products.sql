@@ -180,3 +180,86 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.get_product(p_product_id bigint, p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_row public.products%ROWTYPE;
+  v_err text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
+  END IF;
+
+  BEGIN
+    SELECT * INTO v_row FROM public.products p
+    WHERE p.product_id = p_product_id AND p.user_id = v_uid;
+    IF NOT FOUND THEN
+      PERFORM public.log_error('FLOW_3', 'PRODUCT_NOT_FOUND', 'get_product: product not found',
+        jsonb_build_object('product_id', p_product_id));
+      RETURN jsonb_build_object('ok', false, 'code', 'PRODUCT_NOT_FOUND');
+    END IF;
+
+    RETURN jsonb_build_object('ok', true, 'product', jsonb_build_object(
+      'product_id', v_row.product_id,
+      'brand', v_row.brand,
+      'model', v_row.model,
+      'serial_number', v_row.serial_number,
+      'store_name', v_row.store_name,
+      'purchase_date', to_char(v_row.purchase_date, 'YYYY-MM-DD'),
+      'created_at', to_char(v_row.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'receipt_path', v_row.receipt_path
+    ));
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_3', 'TRANSACTION_FAILED', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'TRANSACTION_FAILED');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.get_product(bigint, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_product(bigint, timestamptz) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.list_products(
+  p_state text DEFAULT 'all',
+  p_q text DEFAULT NULL,
+  p_sort text DEFAULT 'nearest_expiry',
+  p_now timestamptz DEFAULT now()
+) RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_items jsonb;
+  v_err text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
+  END IF;
+
+  BEGIN
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'product_id', p.product_id,
+      'brand', p.brand,
+      'model', p.model,
+      'purchase_date', to_char(p.purchase_date, 'YYYY-MM-DD')
+    ) ORDER BY p.purchase_date DESC, p.product_id DESC), '[]'::jsonb)
+    INTO v_items
+    FROM public.products p
+    WHERE p.user_id = v_uid;
+
+    RETURN jsonb_build_object('ok', true, 'items', v_items);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_3', 'TRANSACTION_FAILED', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'TRANSACTION_FAILED');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.list_products(text, text, text, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.list_products(text, text, text, timestamptz) TO anon, authenticated;
