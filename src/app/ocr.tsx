@@ -1,6 +1,6 @@
 import React from 'react';
-import { NotImplementedScreen } from '../screens/NotImplementedScreen';
+import { OcrScannerScreen } from '../screens/OcrScannerScreen';
 
 export default function OcrRoute() {
-  return <NotImplementedScreen title="Scan Receipt" />;
+  return <OcrScannerScreen />;
 }

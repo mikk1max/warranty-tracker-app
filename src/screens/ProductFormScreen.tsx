@@ -17,6 +17,7 @@ import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../api/ApiProvider';
+import { useOcrDraft } from '../ocr/OcrDraftProvider';
 import { ApiError, type ApiErrorField, type FileInput } from '../api/types';
 import { GeneralErrorScreen } from './GeneralErrorScreen';
 import { theme } from '../theme';
@@ -77,6 +78,7 @@ function receiptFile(asset: ImagePicker.ImagePickerAsset): FileInput {
 export function ProductFormScreen(props: Props) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const { draft, clear: clearDraft } = useOcrDraft();
   const isEdit = props.mode === 'edit';
   const productId = props.mode === 'edit' ? props.productId : undefined;
 
@@ -110,7 +112,22 @@ export function ProductFormScreen(props: Props) {
     });
   }, [isEdit, query.data]);
 
-  const setField = (key: keyof Values, value: string) => {
+  const draftId = !isEdit && draft ? draft.draft_id : null;
+  useEffect(() => {
+    if (isEdit || !draft) return;
+    const x = draft.extracted_data;
+    setValues((v) => ({
+      ...v,
+      brand: x.brand ?? v.brand,
+      model: x.model ?? v.model,
+      purchase_date: x.purchase_date ?? v.purchase_date,
+      store_name: x.store_name ?? v.store_name,
+    }));
+    setErrors({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftId]);
+
+  const setField =(key: keyof Values, value: string) => {
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
   };
@@ -141,7 +158,7 @@ export function ProductFormScreen(props: Props) {
 
   const submit = async () => {
     if (busy.current) return;
-    const found = validate(values, !isEdit, !!receipt);
+    const found = validate(values, !isEdit, !!receipt || draftId !== null);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     busy.current = true;
@@ -178,9 +195,10 @@ export function ProductFormScreen(props: Props) {
           ...(store ? { store_name: store } : {}),
           ...(period !== null ? { commercial_period_months: period } : {}),
           ...(period !== null && terms ? { commercial_terms: terms } : {}),
-          ...(receipt ? { receipt } : {}),
+          ...(draftId !== null ? { draft_id: draftId } : receipt ? { receipt } : {}),
         });
         void queryClient.invalidateQueries({ queryKey: ['products'] });
+        clearDraft();
         router.replace(`/products/${product_id}`);
       }
     } catch (e) {
@@ -235,11 +253,21 @@ export function ProductFormScreen(props: Props) {
           ))}
           {!isEdit ? (
             <View style={styles.field}>
-              <Pressable accessibilityRole="button" style={styles.secondary} onPress={pickReceipt}>
-                <Text style={styles.secondaryText}>{receipt ? 'Change receipt photo' : 'Add receipt photo'}</Text>
+              <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.push('/ocr')}>
+                <Text style={styles.secondaryText}>Scan Receipt</Text>
               </Pressable>
-              {receipt ? (
-                <Image testID="receipt-preview" source={{ uri: receipt.uri }} style={styles.preview} resizeMode="contain" />
+              {draft ? null : (
+                <Pressable accessibilityRole="button" style={styles.secondary} onPress={pickReceipt}>
+                  <Text style={styles.secondaryText}>{receipt ? 'Change receipt photo' : 'Add receipt photo'}</Text>
+                </Pressable>
+              )}
+              {draft || receipt ? (
+                <Image
+                  testID="receipt-preview"
+                  source={{ uri: draft ? draft.raw_image_url : receipt!.uri }}
+                  style={styles.preview}
+                  resizeMode="contain"
+                />
               ) : null}
               {errors.receipt ? <Text style={styles.error}>{errors.receipt}</Text> : null}
             </View>

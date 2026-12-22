@@ -1,4 +1,4 @@
-import type { ProductDetails, ProductListItem, Repair } from '../api/types';
+import type { OcrDraft, ProductDetails, ProductListItem, Repair } from '../api/types';
 
 export function repairFixture(overrides: Partial<Repair> = {}): Repair {
   return {
@@ -42,6 +42,15 @@ export function productDetailsFixture(overrides: Partial<ProductDetails> = {}): 
       { type: 'statutory', period_months: 24, expiry_date: '2028-01-10', remaining_days: 600, state: 'active', terms: null },
     ],
     last_service_date: null,
+    ...overrides,
+  };
+}
+
+export function ocrDraftFixture(overrides: Partial<OcrDraft> = {}): OcrDraft {
+  return {
+    draft_id: 1,
+    raw_image_url: "http://localhost:54321/storage/v1/object/sign/receipts/u1/ocr-1.jpg?token=t",
+    extracted_data: { brand: "Acme", model: "X1", purchase_date: "2026-01-15", store_name: "Acme Store" },
     ...overrides,
   };
 }
