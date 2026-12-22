@@ -78,6 +78,9 @@ export function ProductDetailsScreen({ productId }: { productId: number | string
         <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.push(`/products/${p.product_id}/repairs`)}>
           <Text style={styles.secondaryText}>Go to Repair History</Text>
         </Pressable>
+        <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.push(`/export?ids=${p.product_id}`)}>
+          <Text style={styles.secondaryText}>Export</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.push(`/products/${p.product_id}/edit`)}>
           <Text style={styles.primaryText}>Edit Product</Text>
         </Pressable>

@@ -66,8 +66,15 @@ export function ProductListScreen() {
   });
   const lastData = useRef<ProductListItem[] | undefined>(undefined);
   if (query.data) lastData.current = query.data;
+  const [selected, setSelected] = useState<number[]>([]);
+  const toggle = (id: number) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const pending = !query.data || search.trim() !== q;
   const rows = pending ? optimisticRows(query.data ?? lastData.current, state, search.trim()) : query.data;
+  const exportIds = () => {
+    const all = rows ?? [];
+    const chosen = all.filter((i) => selected.includes(i.product_id));
+    return (chosen.length ? chosen : all).map((i) => i.product_id);
+  };
   if (query.isError) {
     const e = query.error;
     const error = e instanceof ApiError ? e : { code: 'UNKNOWN_ERROR', message: e instanceof Error ? e.message : 'Unexpected error' };
@@ -126,6 +133,14 @@ export function ProductListScreen() {
           {rows.length === 0 ? <Text style={styles.empty}>No products yet</Text> : null}
           {rows.map((item) => (
             <Pressable key={item.product_id} style={styles.card} onPress={() => router.push(`/products/${item.product_id}`)}>
+              <Pressable
+                testID={`select-${item.product_id}`}
+                accessibilityRole="checkbox"
+                accessibilityLabel={`Select ${item.brand} ${item.model}`}
+                accessibilityState={{ checked: selected.includes(item.product_id) }}
+                style={[styles.checkbox, selected.includes(item.product_id) && styles.checkboxOn]}
+                onPress={() => toggle(item.product_id)}
+              />
               <Text style={styles.title}>{item.brand}</Text>
               <Text style={styles.sub}>{item.model}</Text>
               <Text style={styles.sub}>{item.purchase_date}</Text>
@@ -137,6 +152,9 @@ export function ProductListScreen() {
       )}
       <View style={styles.footer}>
         {signOutButton}
+        <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.push(`/export?ids=${exportIds().join(',')}`)}>
+          <Text style={styles.secondaryText}>Export</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.push('/products/new')}>
           <Text style={styles.primaryText}>Add Product</Text>
         </Pressable>
@@ -159,6 +177,10 @@ const styles = StyleSheet.create({
   card: { backgroundColor: theme.colors.surface, borderRadius: theme.radius, padding: theme.spacing.md, borderWidth: 1, borderColor: theme.colors.border },
   title: { fontSize: 18, fontWeight: '600', color: theme.colors.text },
   sub: { fontSize: 14, color: theme.colors.muted },
+  checkbox: { width: 24, height: 24, borderWidth: 2, borderColor: theme.colors.border, borderRadius: 4, marginBottom: theme.spacing.sm },
+  checkboxOn: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  secondary: { borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center', marginBottom: theme.spacing.sm },
+  secondaryText: { color: theme.colors.text, fontSize: 16 },
   footer: { padding: theme.spacing.md },
   signOut: { padding: theme.spacing.md, alignItems: 'center' },
   signOutText: { color: theme.colors.muted, fontSize: 16 },
