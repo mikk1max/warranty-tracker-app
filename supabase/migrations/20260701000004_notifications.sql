@@ -195,3 +195,89 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.claim_due_reminders(timestamptz) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_due_reminders(timestamptz) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.record_push_result(p_log_id bigint, p_ok boolean, p_error text, p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_product_id bigint;
+  v_retry int;
+  v_status text;
+  v_err text;
+BEGIN
+  BEGIN
+    SELECT w.product_id INTO v_product_id
+    FROM public.notification_logs l
+    JOIN public.warranty_records w ON w.warranty_id = l.warranty_id
+    WHERE l.notification_id = p_log_id;
+    IF v_product_id IS NULL THEN
+      RETURN jsonb_build_object('ok', true);
+    END IF;
+
+    PERFORM public.lock_product(v_product_id);
+
+    SELECT l.retry_count, l.status INTO v_retry, v_status
+    FROM public.notification_logs l
+    WHERE l.notification_id = p_log_id;
+    IF v_status IS NULL OR v_status <> 'pending' THEN
+      RETURN jsonb_build_object('ok', true);
+    END IF;
+
+    IF p_ok THEN
+      UPDATE public.notification_logs
+      SET status = 'sent', sent_at = p_now, next_retry_at = NULL
+      WHERE notification_id = p_log_id;
+    ELSIF p_error = 'NO_DEVICE' THEN
+      UPDATE public.notification_logs
+      SET status = 'failed', last_error = 'NO_DEVICE', next_retry_at = NULL
+      WHERE notification_id = p_log_id;
+    ELSIF v_retry < 3 THEN
+      UPDATE public.notification_logs
+      SET retry_count = v_retry + 1,
+          next_retry_at = p_now + (CASE v_retry WHEN 0 THEN 1 WHEN 1 THEN 5 ELSE 15 END) * interval '1 minute',
+          last_error = p_error
+      WHERE notification_id = p_log_id;
+    ELSE
+      UPDATE public.notification_logs
+      SET status = 'failed', last_error = p_error, next_retry_at = NULL
+      WHERE notification_id = p_log_id;
+      PERFORM public.log_error('FLOW_4', 'PUSH_FAILED', COALESCE(p_error, 'push failed'),
+        jsonb_build_object('log_id', p_log_id));
+    END IF;
+    RETURN jsonb_build_object('ok', true);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_4', 'INTERNAL_ERROR', v_err, jsonb_build_object('log_id', p_log_id));
+    RETURN jsonb_build_object('ok', false, 'code', 'INTERNAL_ERROR');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.record_push_result(bigint, boolean, text, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_push_result(bigint, boolean, text, timestamptz) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.delete_invalid_token(p_push_token text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_err text;
+BEGIN
+  BEGIN
+    DELETE FROM public.devices WHERE push_token = p_push_token;
+    RETURN jsonb_build_object('ok', true);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_4', 'INTERNAL_ERROR', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'INTERNAL_ERROR');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.delete_invalid_token(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_invalid_token(text) TO service_role;
