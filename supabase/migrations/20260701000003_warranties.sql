@@ -289,12 +289,31 @@ DECLARE
   v_items jsonb;
   v_missing bigint;
   v_err text;
+  v_state text := coalesce(p_state, 'all');
+  v_sort text := coalesce(p_sort, 'nearest_expiry');
+  v_q text := lower(btrim(coalesce(p_q, '')));
+  v_fields jsonb := '[]'::jsonb;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
   END IF;
 
   BEGIN
+    IF v_state NOT IN ('all', 'active', 'expiring_soon', 'expired') THEN
+      v_fields := v_fields || jsonb_build_object('field', 'state', 'message', 'Unknown state');
+    END IF;
+    IF v_sort NOT IN ('nearest_expiry', 'purchase_date', 'brand') THEN
+      v_fields := v_fields || jsonb_build_object('field', 'sort', 'message', 'Unknown sort');
+    END IF;
+    IF char_length(v_q) > 100 THEN
+      v_fields := v_fields || jsonb_build_object('field', 'q', 'message', 'Query must be at most 100 characters');
+    END IF;
+    IF jsonb_array_length(v_fields) > 0 THEN
+      PERFORM public.log_error('FLOW_3', 'VALIDATION_ERROR', 'list_products validation failed',
+        jsonb_build_object('fields', v_fields));
+      RETURN jsonb_build_object('ok', false, 'code', 'VALIDATION_ERROR', 'fields', v_fields);
+    END IF;
+
     SELECT p.product_id INTO v_missing
     FROM public.products p
     WHERE p.user_id = v_uid
@@ -318,7 +337,12 @@ BEGIN
         WHEN public.remaining_days(s.nearest, p_now) < 0 THEN 'expired'
         WHEN public.remaining_days(s.nearest, p_now) <= 30 THEN 'expiring_soon'
         ELSE 'active' END
-    ) ORDER BY s.purchase_date DESC, s.product_id DESC), '[]'::jsonb)
+    ) ORDER BY
+      CASE WHEN v_sort = 'nearest_expiry' THEN s.nearest END ASC,
+      CASE WHEN v_sort = 'purchase_date' THEN s.purchase_date END DESC,
+      CASE WHEN v_sort = 'brand' THEN lower(s.brand) END ASC,
+      CASE WHEN v_sort = 'brand' THEN lower(s.model) END ASC,
+      s.product_id ASC), '[]'::jsonb)
     INTO v_items
     FROM (
       SELECT p.product_id, p.brand, p.model, p.purchase_date,
@@ -329,7 +353,12 @@ BEGIN
         ) AS nearest
       FROM public.products p
       WHERE p.user_id = v_uid
-    ) s;
+    ) s
+    WHERE (v_q = '' OR strpos(lower(s.brand), v_q) > 0 OR strpos(lower(s.model), v_q) > 0)
+      AND (v_state = 'all' OR v_state = CASE
+        WHEN public.remaining_days(s.nearest, p_now) < 0 THEN 'expired'
+        WHEN public.remaining_days(s.nearest, p_now) <= 30 THEN 'expiring_soon'
+        ELSE 'active' END);
 
     RETURN jsonb_build_object('ok', true, 'items', v_items);
   EXCEPTION WHEN OTHERS THEN
