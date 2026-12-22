@@ -2,6 +2,8 @@ import type { Deps } from '../_shared/ports.ts';
 import { json, readJson } from '../_shared/http.ts';
 import { toCsv } from '../_shared/csv.ts';
 import type { CsvRow } from '../_shared/csv.ts';
+import { renderPdf } from '../_shared/pdf.ts';
+import type { PdfItem } from '../_shared/pdf.ts';
 
 const TTL_SECONDS = 86400;
 
@@ -13,8 +15,10 @@ type Item = {
   purchase_date: string;
   receipt_path: string | null;
   warranties: { type: string; expiry_date: string }[];
-  repairs: { repair_date: string; cost: number | null }[];
+  repairs: { repair_date: string; description?: string | null; cost: number | null; service_center?: string | null }[];
 };
+
+const msg = (e: unknown) => `export-products: ${e instanceof Error ? e.message : String(e)}`;
 
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   const logError = async (code: string, message: string) => {
@@ -56,36 +60,65 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       });
     }
 
-    if (format === 'pdf') return await fail('EXPORT_GENERATION_FAILED', 'export-products: pdf not supported');
-
+    let bytes: Uint8Array;
+    let contentType: string;
+    let ext: string;
     let downloadUrl: string;
-    try {
-      const rows: CsvRow[] = [];
-      for (const it of data.items ?? []) {
-        const repairs = it.repairs ?? [];
-        const cents = repairs.reduce((s, r) => s + Math.round(Number(r.cost ?? 0) * 100), 0);
-        rows.push({
-          brand: it.brand,
-          model: it.model,
-          serial_number: it.serial_number,
-          store_name: it.store_name,
-          purchase_date: it.purchase_date,
-          statutory_expiry: it.warranties.find((w) => w.type === 'statutory')?.expiry_date ?? null,
-          commercial_expiry: it.warranties.find((w) => w.type === 'commercial')?.expiry_date ?? null,
-          last_service_date: repairs.reduce<string | null>(
-            (m, r) => (m === null || r.repair_date > m ? r.repair_date : m),
-            null,
-          ),
-          repairs_count: repairs.length,
-          repairs_total_cost: cents / 100,
-          receipt_link: it.receipt_path ? await deps.files.signedUrl('receipts', it.receipt_path, TTL_SECONDS) : null,
-        });
+
+    if (format === 'pdf') {
+      try {
+        if (!deps.pdfFont) throw new Error('pdf font not available');
+        const items: PdfItem[] = [];
+        for (const it of data.items ?? []) {
+          items.push({
+            ...it,
+            repairs: it.repairs ?? [],
+            receipt_link: it.receipt_path ? await deps.files.signedUrl('receipts', it.receipt_path, TTL_SECONDS) : null,
+          });
+        }
+        bytes = await renderPdf(items, deps.pdfFont, now.toISOString().slice(0, 10));
+      } catch (e) {
+        return await fail('EXPORT_GENERATION_FAILED', msg(e));
       }
-      const path = `${deps.userId}/${Math.floor(now.getTime() / 1000)}-${crypto.randomUUID()}.csv`;
-      await deps.files.upload('exports', path, new TextEncoder().encode(toCsv(rows)), 'text/csv');
+      contentType = 'application/pdf';
+      ext = 'pdf';
+    } else {
+      try {
+        const rows: CsvRow[] = [];
+        for (const it of data.items ?? []) {
+          const repairs = it.repairs ?? [];
+          const cents = repairs.reduce((s, r) => s + Math.round(Number(r.cost ?? 0) * 100), 0);
+          rows.push({
+            brand: it.brand,
+            model: it.model,
+            serial_number: it.serial_number,
+            store_name: it.store_name,
+            purchase_date: it.purchase_date,
+            statutory_expiry: it.warranties.find((w) => w.type === 'statutory')?.expiry_date ?? null,
+            commercial_expiry: it.warranties.find((w) => w.type === 'commercial')?.expiry_date ?? null,
+            last_service_date: repairs.reduce<string | null>(
+              (m, r) => (m === null || r.repair_date > m ? r.repair_date : m),
+              null,
+            ),
+            repairs_count: repairs.length,
+            repairs_total_cost: cents / 100,
+            receipt_link: it.receipt_path ? await deps.files.signedUrl('receipts', it.receipt_path, TTL_SECONDS) : null,
+          });
+        }
+        bytes = new TextEncoder().encode(toCsv(rows));
+      } catch (e) {
+        return await fail('STORAGE_ERROR', msg(e));
+      }
+      contentType = 'text/csv';
+      ext = 'csv';
+    }
+
+    try {
+      const path = `${deps.userId}/${Math.floor(now.getTime() / 1000)}-${crypto.randomUUID()}.${ext}`;
+      await deps.files.upload('exports', path, bytes, contentType);
       downloadUrl = await deps.files.signedUrl('exports', path, TTL_SECONDS);
     } catch (e) {
-      return await fail('STORAGE_ERROR', `export-products: ${e instanceof Error ? e.message : String(e)}`);
+      return await fail('STORAGE_ERROR', msg(e));
     }
 
     return json({

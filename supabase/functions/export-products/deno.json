@@ -1,5 +1,7 @@
 {
   "imports": {
-    "@supabase/supabase-js": "npm:@supabase/supabase-js@2"
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
+    "pdfkit": "npm:pdfkit@0.21",
+    "dejavu-fonts-ttf": "npm:dejavu-fonts-ttf@2.37.3"
   }
 }

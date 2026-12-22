@@ -7,11 +7,15 @@ import type { Deps } from '../_shared/ports.ts';
 declare const Deno: {
   env: { get(name: string): string | undefined };
   serve(h: (req: Request) => Promise<Response>): void;
+  readFile(path: URL): Promise<Uint8Array>;
 };
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const pdfFont = await Deno.readFile(
+  new URL(import.meta.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf')),
+);
 const unused = () => {
   throw new Error('not available in export-products');
 };
@@ -27,6 +31,7 @@ Deno.serve(async (req) => {
     ocr: { recognize: unused } as unknown as Deps['ocr'],
     push: { send: unused } as unknown as Deps['push'],
     clock: { now: () => new Date(), today: () => new Date().toISOString().slice(0, 10) },
+    pdfFont,
     userId: data?.user?.id ?? null,
   };
   return handle(req, deps);

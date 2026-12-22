@@ -25,4 +25,5 @@ export type Deps = {
   clock: Clock;
   userId: string | null;
   cronSecret?: string;
+  pdfFont?: Uint8Array;
 };

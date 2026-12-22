@@ -1,6 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import type { Deps, Rpc } from '../../functions/_shared/ports.ts';
 import type { TestDb } from './createTestDb.ts';
 import { FakeClock, FakeFileStore, FakeOcr, FakePush } from './fakes.ts';
+
+const pdfFont = new Uint8Array(
+  readFileSync(createRequire(import.meta.url).resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf')),
+);
 
 export type FunctionDeps = Omit<Deps, 'files' | 'ocr' | 'push' | 'clock'> & {
   files: FakeFileStore;
@@ -20,5 +26,6 @@ export function createFunctionDeps(db: TestDb, opts: { as?: string; cronSecret?:
     clock: new FakeClock('2026-06-15T10:00:00Z'),
     userId: opts.as ?? null,
     cronSecret: opts.cronSecret ?? 'test-cron-secret',
+    pdfFont,
   };
 }
