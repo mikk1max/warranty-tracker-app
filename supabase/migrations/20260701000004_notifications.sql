@@ -120,3 +120,78 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.unregister_device(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.unregister_device(text) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.claim_due_reminders(p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_today date := (p_now AT TIME ZONE 'UTC')::date;
+  r record;
+  v_expiry date;
+  v_days int;
+  v_threshold int;
+  v_err text;
+  v_result jsonb;
+BEGIN
+  FOR r IN
+    SELECT w.warranty_id, w.product_id
+    FROM public.warranty_records w
+    WHERE w.expiry_date BETWEEN v_today AND v_today + 30
+    ORDER BY w.warranty_id
+  LOOP
+    BEGIN
+      PERFORM public.lock_product(r.product_id);
+
+      SELECT w.expiry_date INTO v_expiry
+      FROM public.warranty_records w
+      WHERE w.warranty_id = r.warranty_id;
+      CONTINUE WHEN v_expiry IS NULL;
+
+      v_days := v_expiry - v_today;
+      v_threshold := CASE
+        WHEN v_days < 0 OR v_days > 30 THEN NULL
+        WHEN v_days <= 1 THEN 1
+        WHEN v_days <= 7 THEN 7
+        ELSE 30
+      END;
+      CONTINUE WHEN v_threshold IS NULL;
+
+      INSERT INTO public.notification_logs (warranty_id, threshold_days, status)
+      VALUES (r.warranty_id, v_threshold, 'pending')
+      ON CONFLICT (warranty_id, threshold_days) DO NOTHING;
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+      PERFORM public.log_error('FLOW_4', 'INTERNAL_ERROR', v_err,
+        jsonb_build_object('warranty_id', r.warranty_id));
+    END;
+  END LOOP;
+
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+      'log_id', l.notification_id,
+      'product_id', p.product_id,
+      'brand', p.brand,
+      'model', p.model,
+      'warranty_type', w.type,
+      'days_remaining', w.expiry_date - v_today,
+      'tokens', COALESCE((
+        SELECT jsonb_agg(d.push_token ORDER BY d.device_id)
+        FROM public.devices d WHERE d.user_id = p.user_id
+      ), '[]'::jsonb)
+    ) ORDER BY l.notification_id), '[]'::jsonb)
+  INTO v_result
+  FROM public.notification_logs l
+  JOIN public.warranty_records w ON w.warranty_id = l.warranty_id
+  JOIN public.products p ON p.product_id = w.product_id
+  WHERE l.status = 'pending'
+    AND (l.next_retry_at IS NULL OR l.next_retry_at <= p_now)
+    AND w.expiry_date >= v_today;
+
+  RETURN v_result;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.claim_due_reminders(timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_due_reminders(timestamptz) TO service_role;
