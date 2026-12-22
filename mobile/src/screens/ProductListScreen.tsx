@@ -6,16 +6,32 @@ import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../api/ApiProvider';
 import { ApiError } from '../api/types';
 import { GeneralErrorScreen } from './GeneralErrorScreen';
+import { useAuth } from '../auth/AuthProvider';
 import { theme } from '../theme';
 
 export function ProductListScreen() {
   const api = useApi();
+  const auth = useAuth();
+  const signOut = async () => {
+    await auth.signOut();
+    router.replace('/sign-in');
+  };
+  const signOutButton = (
+    <Pressable accessibilityRole="button" accessibilityLabel="Sign out" style={styles.signOut} onPress={() => void signOut()}>
+      <Text style={styles.signOutText}>Sign out</Text>
+    </Pressable>
+  );
   const query = useQuery({ queryKey: ['products'], queryFn: () => api.listProducts() });
 
   if (query.isError) {
     const e = query.error;
     const error = e instanceof ApiError ? e : { code: 'UNKNOWN_ERROR', message: e instanceof Error ? e.message : 'Unexpected error' };
-    return <GeneralErrorScreen error={error} onRetry={() => void query.refetch()} />;
+    return (
+      <View style={styles.container}>
+        <GeneralErrorScreen error={error} onRetry={() => void query.refetch()} />
+        {signOutButton}
+      </View>
+    );
   }
 
   return (
@@ -38,6 +54,7 @@ export function ProductListScreen() {
         />
       )}
       <View style={styles.footer}>
+        {signOutButton}
         <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.push('/products/new')}>
           <Text style={styles.primaryText}>Add Product</Text>
         </Pressable>
@@ -55,6 +72,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '600', color: theme.colors.text },
   sub: { fontSize: 14, color: theme.colors.muted },
   footer: { padding: theme.spacing.md },
+  signOut: { padding: theme.spacing.md, alignItems: 'center' },
+  signOutText: { color: theme.colors.muted, fontSize: 16 },
   primary: { backgroundColor: theme.colors.primary, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
   primaryText: { color: theme.colors.primaryText, fontSize: 16, fontWeight: '600' },
 });

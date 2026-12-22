@@ -36,8 +36,14 @@ export function renderWithProviders(
     signUp: async () => {},
     getSession: async () => ({ userId: 'test-user' }),
     signOut: async () => {},
-    ...options.auth,
   };
+  const custom = options.auth as Record<string, unknown> | undefined;
+  if (custom) {
+    for (const key of ['signIn', 'signUp', 'getSession', 'signOut'] as const) {
+      const fn = custom[key];
+      if (typeof fn === 'function') auth[key] = fn.bind(custom) as never;
+    }
+  }
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
   });
