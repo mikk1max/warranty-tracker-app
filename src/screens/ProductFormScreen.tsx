@@ -22,17 +22,19 @@ import { GeneralErrorScreen } from './GeneralErrorScreen';
 import { theme } from '../theme';
 
 type Props = { mode: 'add' } | { mode: 'edit'; productId: number | string };
-type Values = { brand: string; model: string; serial_number: string; store_name: string; purchase_date: string };
+type Values = { brand: string; model: string; serial_number: string; store_name: string; purchase_date: string; commercial_period_months: string; commercial_terms: string };
 type Errors = Partial<Record<keyof Values | 'receipt', string>>;
 type ShownError = Pick<ApiError, 'code' | 'message'>;
 
-const EMPTY: Values = { brand: '', model: '', serial_number: '', store_name: '', purchase_date: '' };
+const EMPTY: Values = { brand: '', model: '', serial_number: '', store_name: '', purchase_date: '', commercial_period_months: '', commercial_terms: '' };
 const FIELDS: { key: keyof Values; label: string }[] = [
   { key: 'brand', label: 'Brand' },
   { key: 'model', label: 'Model' },
   { key: 'serial_number', label: 'Serial number' },
   { key: 'store_name', label: 'Store' },
   { key: 'purchase_date', label: 'Purchase date' },
+  { key: 'commercial_period_months', label: 'Commercial warranty period (months)' },
+  { key: 'commercial_terms', label: 'Commercial warranty terms' },
 ];
 
 function isCalendarDate(s: string): boolean {
@@ -48,6 +50,15 @@ function validate(v: Values, needsReceipt: boolean, hasReceipt: boolean): Errors
   if (!v.brand.trim()) e.brand = 'Brand is required';
   if (!v.model.trim()) e.model = 'Model is required';
   if (!isCalendarDate(v.purchase_date.trim())) e.purchase_date = 'Purchase date must be a valid date in YYYY-MM-DD format';
+  const period = v.commercial_period_months.trim();
+  if (period) {
+    const n = Number(period);
+    if (!/^\d+$/.test(period) || n < 1 || n > 120) {
+      e.commercial_period_months = 'Commercial period must be an integer between 1 and 120';
+    }
+  } else if (needsReceipt && v.commercial_terms.trim()) {
+    e.commercial_terms = 'Commercial terms require a warranty period';
+  }
   if (needsReceipt && !hasReceipt) e.receipt = 'Receipt photo is required';
   return e;
 }
@@ -87,12 +98,15 @@ export function ProductFormScreen(props: Props) {
     if (!isEdit || prefilled.current || !query.data) return;
     prefilled.current = true;
     const p = query.data;
+    const commercial = p.warranties.find((w) => w.type === 'commercial');
     setValues({
       brand: p.brand,
       model: p.model,
       serial_number: p.serial_number ?? '',
       store_name: p.store_name ?? '',
       purchase_date: p.purchase_date,
+      commercial_period_months: commercial ? String(commercial.period_months) : '',
+      commercial_terms: commercial?.terms ?? '',
     });
   }, [isEdit, query.data]);
 
@@ -139,6 +153,9 @@ export function ProductFormScreen(props: Props) {
       const serial = values.serial_number.trim();
       const store = values.store_name.trim();
       const purchase_date = values.purchase_date.trim();
+      const periodText = values.commercial_period_months.trim();
+      const period = periodText ? Number(periodText) : null;
+      const terms = period === null ? '' : values.commercial_terms.trim();
       if (props.mode === 'edit') {
         await api.updateProduct(Number(props.productId), {
           brand,
@@ -146,6 +163,8 @@ export function ProductFormScreen(props: Props) {
           serial_number: serial || null,
           store_name: store || null,
           purchase_date,
+          commercial_period_months: period,
+          commercial_terms: terms || null,
         });
         void queryClient.invalidateQueries({ queryKey: ['product', String(props.productId)] });
         void queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -157,6 +176,8 @@ export function ProductFormScreen(props: Props) {
           purchase_date,
           ...(serial ? { serial_number: serial } : {}),
           ...(store ? { store_name: store } : {}),
+          ...(period !== null ? { commercial_period_months: period } : {}),
+          ...(period !== null && terms ? { commercial_terms: terms } : {}),
           ...(receipt ? { receipt } : {}),
         });
         void queryClient.invalidateQueries({ queryKey: ['products'] });
@@ -205,7 +226,9 @@ export function ProductFormScreen(props: Props) {
                 autoCapitalize={key === 'purchase_date' ? 'none' : 'sentences'}
                 autoCorrect={false}
                 placeholder={key === 'purchase_date' ? 'YYYY-MM-DD' : undefined}
-                keyboardType={key === 'purchase_date' ? 'numbers-and-punctuation' : 'default'}
+                keyboardType={
+                  key === 'purchase_date' ? 'numbers-and-punctuation' : key === 'commercial_period_months' ? 'number-pad' : 'default'
+                }
               />
               {errors[key] ? <Text style={styles.error}>{errors[key]}</Text> : null}
             </View>

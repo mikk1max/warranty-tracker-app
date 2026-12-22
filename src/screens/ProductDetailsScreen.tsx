@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../api/ApiProvider';
-import { ApiError } from '../api/types';
+import { ApiError, type Warranty } from '../api/types';
 import { GeneralErrorScreen } from './GeneralErrorScreen';
 import { theme } from '../theme';
 
@@ -14,6 +14,20 @@ function Field({ label, value }: { label: string; value: string | null }) {
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
       <Text style={styles.value}>{value}</Text>
+    </View>
+  );
+}
+
+const STATE_LABEL = { active: 'Active', expiring_soon: 'Expiring soon', expired: 'Expired' } as const;
+
+function WarrantyBlock({ w, title }: { w: Warranty; title: string }) {
+  return (
+    <View testID={`warranty-${w.type}`} style={styles.field}>
+      <Text style={styles.label}>{title}</Text>
+      <Text style={styles.value}>{STATE_LABEL[w.state] ?? w.state}</Text>
+      <Text style={styles.value}>{`Expires ${w.expiry_date}`}</Text>
+      <Text style={styles.label}>{`${w.period_months} months`}</Text>
+      {w.terms ? <Text style={styles.value}>{w.terms}</Text> : null}
     </View>
   );
 }
@@ -36,6 +50,8 @@ export function ProductDetailsScreen({ productId }: { productId: number | string
   }
 
   const p = query.data;
+  const commercial = p.warranties.find((w) => w.type === 'commercial');
+  const statutory = p.warranties.find((w) => w.type === 'statutory');
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
@@ -44,6 +60,12 @@ export function ProductDetailsScreen({ productId }: { productId: number | string
         <Field label="Serial number" value={p.serial_number} />
         <Field label="Store" value={p.store_name} />
         <Field label="Purchase date" value={p.purchase_date} />
+        {commercial ? (
+          <WarrantyBlock w={commercial} title="Commercial warranty" />
+        ) : (
+          <Text style={styles.value}>No commercial warranty</Text>
+        )}
+        {statutory ? <WarrantyBlock w={statutory} title="Statutory warranty" /> : null}
         {p.receipt_url ? (
           <Image testID="receipt-preview" source={{ uri: p.receipt_url }} style={styles.receipt} resizeMode="contain" />
         ) : null}
