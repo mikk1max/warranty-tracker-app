@@ -69,6 +69,15 @@ export function ProductDetailsScreen({ productId }: { productId: number | string
         {p.receipt_url ? (
           <Image testID="receipt-preview" source={{ uri: p.receipt_url }} style={styles.receipt} resizeMode="contain" />
         ) : null}
+        {p.last_service_date ? (
+          <View testID="last-service-date" style={styles.field}>
+            <Text style={styles.label}>Last service date</Text>
+            <Text style={styles.value}>{p.last_service_date}</Text>
+          </View>
+        ) : null}
+        <Pressable accessibilityRole="button" style={styles.secondary} onPress={() => router.push(`/products/${p.product_id}/repairs`)}>
+          <Text style={styles.secondaryText}>Go to Repair History</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" style={styles.primary} onPress={() => router.push(`/products/${p.product_id}/edit`)}>
           <Text style={styles.primaryText}>Edit Product</Text>
         </Pressable>
@@ -91,6 +100,8 @@ const styles = StyleSheet.create({
   receipt: { width: '100%', height: 240, backgroundColor: theme.colors.surface },
   primary: { backgroundColor: theme.colors.primary, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
   primaryText: { color: theme.colors.primaryText, fontSize: 16, fontWeight: '600' },
+  secondary: { borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
+  secondaryText: { color: theme.colors.text, fontSize: 16 },
   danger: { borderWidth: 1, borderColor: theme.colors.danger, borderRadius: theme.radius, padding: theme.spacing.md, alignItems: 'center' },
   dangerText: { color: theme.colors.danger, fontSize: 16, fontWeight: '600' },
 });

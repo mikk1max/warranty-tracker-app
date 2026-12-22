@@ -1,4 +1,16 @@
-import type { ProductDetails, ProductListItem } from '../api/types';
+import type { ProductDetails, ProductListItem, Repair } from '../api/types';
+
+export function repairFixture(overrides: Partial<Repair> = {}): Repair {
+  return {
+    repair_id: 1,
+    repair_date: '2026-06-01',
+    description: 'Screen replacement',
+    cost: 100,
+    service_center: 'Acme Service',
+    created_at: '2026-06-01T10:00:00.000Z',
+    ...overrides,
+  };
+}
 
 export function productListItemFixture(overrides: Partial<ProductListItem> = {}): ProductListItem {
   return {

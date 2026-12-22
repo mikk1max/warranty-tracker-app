@@ -1,6 +1,8 @@
 import React from 'react';
-import { NotImplementedScreen } from '../../../../screens/NotImplementedScreen';
+import { useLocalSearchParams } from 'expo-router';
+import { AddRepairFormScreen } from '../../../../screens/AddRepairFormScreen';
 
 export default function AddRepairRoute() {
-  return <NotImplementedScreen title="Add Repair" />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <AddRepairFormScreen productId={Number(id)} />;
 }
