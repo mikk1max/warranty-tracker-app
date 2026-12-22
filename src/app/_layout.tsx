@@ -8,6 +8,17 @@ import { SupabaseAuthAdapter } from '../auth/SupabaseAuthAdapter';
 import { OcrDraftProvider } from '../ocr/OcrDraftProvider';
 
 import { createSupabase } from '../supabase';
+import { registerForPush } from '../push/register';
+import { useNotificationNavigation } from '../push/useNotificationNavigation';
+
+function PushMount({ api }: { api: ReturnType<typeof createApiClient> }) {
+  useNotificationNavigation();
+  useEffect(() => {
+    void registerForPush(api).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
+}
 
 export default function RootLayout() {
   const supabase = useMemo(() => createSupabase(), []);
@@ -28,18 +39,25 @@ export default function RootLayout() {
     [supabase, auth],
   );
   const [ready, setReady] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     void auth.getSession().then((session) => {
       if (!active) return;
       setReady(true);
-      if (!session) router.replace('/sign-in');
+      if (session) setUserId((prev) => prev ?? session.userId);
+      else router.replace('/sign-in');
+    });
+    const sub = supabase.auth.onAuthStateChange?.((_event: string, session: { user?: { id?: string } } | null) => {
+      if (!active) return;
+      setUserId(session ? (session.user?.id ?? 'session') : null);
     });
     return () => {
       active = false;
+      sub?.data?.subscription?.unsubscribe?.();
     };
-  }, [auth]);
+  }, [auth, supabase]);
 
   if (!ready) return null;
 
@@ -48,6 +66,7 @@ export default function RootLayout() {
       <ApiProvider api={api}>
         <AuthProvider auth={auth}>
           <OcrDraftProvider>
+            {userId ? <PushMount key={userId} api={api} /> : null}
             <Stack screenOptions={{ headerShown: false }} />
           </OcrDraftProvider>
         </AuthProvider>
