@@ -213,3 +213,132 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.register_product(jsonb, timestamptz) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.get_product(p_product_id bigint, p_now timestamptz DEFAULT now())
+RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_row public.products%ROWTYPE;
+  v_warranties jsonb;
+  v_err text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
+  END IF;
+
+  BEGIN
+    SELECT * INTO v_row FROM public.products p
+    WHERE p.product_id = p_product_id AND p.user_id = v_uid;
+    IF NOT FOUND THEN
+      PERFORM public.log_error('FLOW_3', 'PRODUCT_NOT_FOUND', 'get_product: product not found',
+        jsonb_build_object('product_id', p_product_id));
+      RETURN jsonb_build_object('ok', false, 'code', 'PRODUCT_NOT_FOUND');
+    END IF;
+
+    SELECT jsonb_agg(jsonb_build_object(
+      'type', w.type,
+      'period_months', w.period_months,
+      'expiry_date', to_char(w.expiry_date, 'YYYY-MM-DD'),
+      'remaining_days', public.remaining_days(w.expiry_date, p_now),
+      'state', CASE WHEN public.remaining_days(w.expiry_date, p_now) >= 0 THEN 'active' ELSE 'expired' END,
+      'terms', w.terms
+    ) ORDER BY w.type)
+    INTO v_warranties
+    FROM public.warranty_records w WHERE w.product_id = v_row.product_id;
+
+    IF v_warranties IS NULL THEN
+      PERFORM public.log_error('FLOW_3', 'WARRANTY_NOT_FOUND', 'get_product: warranty not found',
+        jsonb_build_object('product_id', p_product_id));
+      RETURN jsonb_build_object('ok', false, 'code', 'WARRANTY_NOT_FOUND');
+    END IF;
+
+    RETURN jsonb_build_object('ok', true, 'product', jsonb_build_object(
+      'product_id', v_row.product_id,
+      'brand', v_row.brand,
+      'model', v_row.model,
+      'serial_number', v_row.serial_number,
+      'store_name', v_row.store_name,
+      'purchase_date', to_char(v_row.purchase_date, 'YYYY-MM-DD'),
+      'created_at', to_char(v_row.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'receipt_path', v_row.receipt_path,
+      'warranties', v_warranties
+    ));
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_3', 'TRANSACTION_FAILED', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'TRANSACTION_FAILED');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.get_product(bigint, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_product(bigint, timestamptz) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.list_products(
+  p_state text DEFAULT 'all',
+  p_q text DEFAULT NULL,
+  p_sort text DEFAULT 'nearest_expiry',
+  p_now timestamptz DEFAULT now()
+) RETURNS jsonb
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_items jsonb;
+  v_missing bigint;
+  v_err text;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'UNAUTHENTICATED');
+  END IF;
+
+  BEGIN
+    SELECT p.product_id INTO v_missing
+    FROM public.products p
+    WHERE p.user_id = v_uid
+      AND NOT EXISTS (SELECT 1 FROM public.warranty_records w WHERE w.product_id = p.product_id)
+    ORDER BY p.product_id
+    LIMIT 1;
+    IF FOUND THEN
+      PERFORM public.log_error('FLOW_3', 'WARRANTY_NOT_FOUND', 'list_products: warranty not found',
+        jsonb_build_object('product_id', v_missing));
+      RETURN jsonb_build_object('ok', false, 'code', 'WARRANTY_NOT_FOUND');
+    END IF;
+
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'product_id', s.product_id,
+      'brand', s.brand,
+      'model', s.model,
+      'purchase_date', to_char(s.purchase_date, 'YYYY-MM-DD'),
+      'nearest_expiry_date', to_char(s.nearest, 'YYYY-MM-DD'),
+      'days_remaining', public.remaining_days(s.nearest, p_now),
+      'badge', CASE
+        WHEN public.remaining_days(s.nearest, p_now) < 0 THEN 'expired'
+        WHEN public.remaining_days(s.nearest, p_now) <= 30 THEN 'expiring_soon'
+        ELSE 'active' END
+    ) ORDER BY s.purchase_date DESC, s.product_id DESC), '[]'::jsonb)
+    INTO v_items
+    FROM (
+      SELECT p.product_id, p.brand, p.model, p.purchase_date,
+        coalesce(
+          (SELECT min(w.expiry_date) FROM public.warranty_records w
+            WHERE w.product_id = p.product_id AND w.expiry_date >= (p_now AT TIME ZONE 'UTC')::date),
+          (SELECT max(w.expiry_date) FROM public.warranty_records w WHERE w.product_id = p.product_id)
+        ) AS nearest
+      FROM public.products p
+      WHERE p.user_id = v_uid
+    ) s;
+
+    RETURN jsonb_build_object('ok', true, 'items', v_items);
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    PERFORM public.log_error('FLOW_3', 'TRANSACTION_FAILED', v_err, NULL);
+    RETURN jsonb_build_object('ok', false, 'code', 'TRANSACTION_FAILED');
+  END;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.list_products(text, text, text, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.list_products(text, text, text, timestamptz) TO anon, authenticated;
