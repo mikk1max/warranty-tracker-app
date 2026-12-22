@@ -9,6 +9,9 @@ export function productListItemFixture(overrides: Partial<ProductListItem> = {})
     state: 'active',
     expiry_date: '2028-01-10',
     remaining_days: 600,
+    nearest_expiry_date: '2028-01-10',
+    days_remaining: 600,
+    badge: 'active',
     ...overrides,
   };
 }

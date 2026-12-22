@@ -1,13 +1,44 @@
-import React from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { useApi } from '../api/ApiProvider';
-import { ApiError } from '../api/types';
+import { ApiError, type ListProductsParams, type ProductListItem } from '../api/types';
 import { GeneralErrorScreen } from './GeneralErrorScreen';
 import { useAuth } from '../auth/AuthProvider';
 import { theme } from '../theme';
+
+const STATES = [
+  ['all', 'All'],
+  ['active', 'Active'],
+  ['expiring_soon', 'Expiring soon'],
+  ['expired', 'Expired'],
+] as const;
+const SORTS = [
+  ['nearest_expiry', 'Nearest expiry'],
+  ['purchase_date', 'Purchase date'],
+  ['brand', 'Brand'],
+] as const;
+const BADGE_LABEL = { active: 'Active', expiring_soon: 'Expiring soon', expired: 'Expired' } as const;
+
+function daysText(days: number): string {
+  if (days < 0) {
+    const n = -days;
+    return `Expired ${n} ${n === 1 ? 'day' : 'days'} ago`;
+  }
+  return `${days} ${days === 1 ? 'day' : 'days'} remaining`;
+}
+
+function optimisticRows(items: ProductListItem[] | undefined, state: string, search: string) {
+  if (!items) return items;
+  const needle = search.toLowerCase();
+  return items.filter(
+    (i) =>
+      (state === 'all' || i.badge === state) &&
+      (!needle || `${i.brand} ${i.model}`.toLowerCase().includes(needle)),
+  );
+}
 
 export function ProductListScreen() {
   const api = useApi();
@@ -21,8 +52,22 @@ export function ProductListScreen() {
       <Text style={styles.signOutText}>Sign out</Text>
     </Pressable>
   );
-  const query = useQuery({ queryKey: ['products'], queryFn: () => api.listProducts() });
-
+  const [state, setState] = useState<NonNullable<ListProductsParams['state']>>('all');
+  const [sort, setSort] = useState<NonNullable<ListProductsParams['sort']>>('nearest_expiry');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  const query = useQuery({
+    queryKey: ['products', state, sort, q],
+    queryFn: () => api.listProducts({ state, sort, ...(q ? { q } : {}) }),
+  });
+  const lastData = useRef<ProductListItem[] | undefined>(undefined);
+  if (query.data) lastData.current = query.data;
+  const pending = !query.data || search.trim() !== q;
+  const rows = pending ? optimisticRows(query.data ?? lastData.current, state, search.trim()) : query.data;
   if (query.isError) {
     const e = query.error;
     const error = e instanceof ApiError ? e : { code: 'UNKNOWN_ERROR', message: e instanceof Error ? e.message : 'Unexpected error' };
@@ -36,22 +81,59 @@ export function ProductListScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {query.isPending ? (
+      <View style={styles.controls}>
+        <TextInput
+          accessibilityLabel="Search"
+          placeholder="Search"
+          style={styles.search}
+          value={search}
+          onChangeText={setSearch}
+          autoCapitalize="none"
+        />
+        <View style={styles.row}>
+          {STATES.map(([v, label]) => (
+            <Pressable
+              key={v}
+              testID={`filter-state-${v}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: state === v }}
+              style={[styles.chip, state === v && styles.chipOn]}
+              onPress={() => setState(v)}
+            >
+              <Text style={styles.chipText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.row}>
+          {SORTS.map(([v, label]) => (
+            <Pressable
+              key={v}
+              testID={`sort-${v}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: sort === v }}
+              style={[styles.chip, sort === v && styles.chipOn]}
+              onPress={() => setSort(v)}
+            >
+              <Text style={styles.chipText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      {!rows ? (
         <ActivityIndicator style={styles.center} />
       ) : (
-        <FlatList
-          data={query.data}
-          keyExtractor={(p) => String(p.product_id)}
-          contentContainerStyle={styles.list}
-          ListEmptyComponent={<Text style={styles.empty}>No products yet</Text>}
-          renderItem={({ item }) => (
-            <Pressable style={styles.card} onPress={() => router.push(`/products/${item.product_id}`)}>
+        <ScrollView contentContainerStyle={styles.list}>
+          {rows.length === 0 ? <Text style={styles.empty}>No products yet</Text> : null}
+          {rows.map((item) => (
+            <Pressable key={item.product_id} style={styles.card} onPress={() => router.push(`/products/${item.product_id}`)}>
               <Text style={styles.title}>{item.brand}</Text>
               <Text style={styles.sub}>{item.model}</Text>
               <Text style={styles.sub}>{item.purchase_date}</Text>
+              <Text testID={`badge-${item.product_id}`} style={styles.sub}>{BADGE_LABEL[item.badge]}</Text>
+              <Text testID={`days-remaining-${item.product_id}`} style={styles.sub}>{daysText(item.days_remaining)}</Text>
             </Pressable>
-          )}
-        />
+          ))}
+        </ScrollView>
       )}
       <View style={styles.footer}>
         {signOutButton}
@@ -65,6 +147,12 @@ export function ProductListScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.background },
+  controls: { padding: theme.spacing.md, gap: theme.spacing.sm },
+  search: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius, padding: theme.spacing.sm, backgroundColor: theme.colors.surface },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+  chip: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: theme.radius, paddingVertical: 6, paddingHorizontal: 10 },
+  chipOn: { backgroundColor: theme.colors.surface, borderColor: theme.colors.primary },
+  chipText: { color: theme.colors.text },
   center: { flex: 1 },
   list: { padding: theme.spacing.md, gap: theme.spacing.sm },
   empty: { textAlign: 'center', color: theme.colors.muted, fontSize: 16, marginTop: theme.spacing.lg },

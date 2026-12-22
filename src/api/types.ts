@@ -32,6 +32,9 @@ export type ProductListItem = {
   state: WarrantyState;
   expiry_date: string;
   remaining_days: number;
+  nearest_expiry_date: string;
+  days_remaining: number;
+  badge: WarrantyState;
 };
 
 export type ProductDetails = {

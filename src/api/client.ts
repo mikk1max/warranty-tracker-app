@@ -172,6 +172,9 @@ export function createApiClient({ supabase, onUnauthenticated }: CreateApiClient
         (item: any): ProductListItem => ({
           ...item,
           state: item.state ?? toState(item.badge),
+          badge: toState(item.badge ?? item.state),
+          nearest_expiry_date: item.nearest_expiry_date ?? item.expiry_date ?? null,
+          days_remaining: item.days_remaining ?? item.remaining_days ?? null,
           expiry_date: item.expiry_date ?? item.nearest_expiry_date ?? null,
           remaining_days: item.remaining_days ?? item.days_remaining ?? null,
         }),
