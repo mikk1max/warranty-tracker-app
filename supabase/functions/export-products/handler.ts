@@ -60,6 +60,12 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       });
     }
 
+    const receiptLink = async (path: string | null) => {
+      if (!path || !path.startsWith(`${deps.userId}/`)) return null;
+      if (path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
+      return deps.files.signedUrl('receipts', path, TTL_SECONDS);
+    };
+
     let bytes: Uint8Array;
     let contentType: string;
     let ext: string;
@@ -73,7 +79,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
           items.push({
             ...it,
             repairs: it.repairs ?? [],
-            receipt_link: it.receipt_path ? await deps.files.signedUrl('receipts', it.receipt_path, TTL_SECONDS) : null,
+            receipt_link: await receiptLink(it.receipt_path),
           });
         }
         bytes = await renderPdf(items, deps.pdfFont, now.toISOString().slice(0, 10));
@@ -102,7 +108,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
             ),
             repairs_count: repairs.length,
             repairs_total_cost: cents / 100,
-            receipt_link: it.receipt_path ? await deps.files.signedUrl('receipts', it.receipt_path, TTL_SECONDS) : null,
+            receipt_link: await receiptLink(it.receipt_path),
           });
         }
         bytes = new TextEncoder().encode(toCsv(rows));
