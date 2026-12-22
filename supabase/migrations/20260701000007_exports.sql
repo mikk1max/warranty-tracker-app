@@ -98,3 +98,21 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.get_export_data(jsonb, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_export_data(jsonb, timestamptz) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.unreferenced_receipt_paths(p_paths text[])
+RETURNS text[]
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT coalesce(array_agg(p.path), ARRAY[]::text[])
+  FROM (SELECT DISTINCT unnest(coalesce(p_paths, ARRAY[]::text[])) AS path) p
+  WHERE NOT EXISTS (SELECT 1 FROM public.products pr WHERE pr.receipt_path = p.path)
+    AND NOT EXISTS (SELECT 1 FROM public.ocr_drafts d WHERE d.raw_image_path = p.path);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.unreferenced_receipt_paths(text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.unreferenced_receipt_paths(text[]) TO service_role;
+
+SELECT cron.schedule('purge-exports-hourly', '0 * * * *', $cmd$SELECT public.invoke_edge_function('purge-exports')$cmd$);
