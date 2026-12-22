@@ -1,13 +1,30 @@
 project_id = "warranty-tracker"
 
+# Ports shifted by +100 so this project can run next to other local Supabase stacks.
+
 [api]
 enabled = true
-port = 54321
+port = 54421
 schemas = ["public"]
 
 [db]
-port = 54322
+port = 54422
+shadow_port = 54420
 major_version = 17
+
+[studio]
+enabled = true
+port = 54423
+
+[inbucket]
+enabled = true
+port = 54424
+
+[analytics]
+enabled = false
+
+[db.pooler]
+enabled = false
 
 [auth]
 enabled = true
